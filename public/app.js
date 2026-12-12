@@ -79,9 +79,8 @@ function refresh(chat) {
 // the same passcode on every device gives the same key
 async function setPasscode() {
   if (controller) return alert('Wait for the answer to finish first.');
-  const code = prompt('Enter your sync passcode (12 characters or more). Use the same one on every device.')?.trim();
+  const code = prompt('Enter your sync passcode. Use the same one on every device.')?.trim();
   if (!code) return;
-  if (code.length < 12) return alert('Use at least 12 characters.');
   try {
     const bytes = new TextEncoder();
     const base = await crypto.subtle.importKey('raw', bytes.encode(code), 'PBKDF2', false, ['deriveBits']);
