@@ -55,7 +55,7 @@ const Attach = (() => {
       if (items.filter(i => i.image).length >= 4) throw new Error('You can add up to 4 photos at a time.');
       return { name, image: await photo(file) };
     }
-    if (file.size > 10e6) throw new Error(`${name} is over 10 MB.`);
+    if (file.size > 200e6) throw new Error(`${name} is over 200 MB.`);
     let text, label;
     if (/\.pdf$/i.test(name)) { const got = await pdf(file); if (typeof got !== 'string') return got; text = got; }
     else if (/\.docx$/i.test(name)) {
@@ -66,7 +66,7 @@ const Attach = (() => {
       const book = XLSX.read(await file.arrayBuffer());
       text = book.SheetNames.map(n => `## ${n}\n${XLSX.utils.sheet_to_csv(book.Sheets[n])}`).join('\n\n');
     } else {
-      text = await file.text();
+      text = await file.slice(0, 1e6).text(); // only the start of a big file is needed
       if (text.includes('\u0000')) throw new Error(`${name} isn’t a supported file type.`);
     }
     if (!text.trim()) throw new Error(`No text found in ${name}. For a scanned file, add a clear photo of the page.`);
