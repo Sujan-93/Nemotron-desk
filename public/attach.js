@@ -61,6 +61,18 @@ const Attach = (() => {
     else if (/\.docx$/i.test(name)) {
       await script(CDN + 'mammoth@1.11.0/mammoth.browser.min.js');
       text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+    } else if (/\.zip$/i.test(name)) {
+      await script(CDN + 'jszip@3.10.1/dist/jszip.min.js');
+      const zip = await JSZip.loadAsync(file);
+      // leave out secrets, installed packages and generated files
+      const skip = /(^|\/)(node_modules|\.git|\.netlify|__MACOSX)\/|(^|\/)(\.env[^\/]*|package-lock\.json)$|\.(pem|key)$/i;
+      text = '';
+      for (const entry of Object.values(zip.files)) {
+        if (text.length > MAX_TEXT) break;
+        if (entry.dir || skip.test(entry.name)) continue;
+        const body = await entry.async('string');
+        if (!body.includes('\u0000')) text += `## ${entry.name}\n${body}\n\n`; // skips pictures and other binary files
+      }
     } else if (/\.xlsx?$/i.test(name)) {
       await script(CDN + 'xlsx@0.18.5/dist/xlsx.full.min.js');
       const book = XLSX.read(await file.arrayBuffer());
