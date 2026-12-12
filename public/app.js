@@ -54,12 +54,49 @@ function sync() {
   if (!owner) return;
   chats.filter(c => c.messages && (c.dirty || !c.synced)).forEach(upload); // includes your old chats
   later(async () => {
-    for (const s of await api('GET')) {
+    const saved = await api('GET'), ids = new Set(saved.map(s => s.id));
+    // drop chats that were deleted on another device
+    if (saved.length < 200) chats = chats.filter(c => c === current || c.dirty || !c.synced || ids.has(c.id));
+    for (const s of saved) {
       if (!chats.some(c => c.id === s.id)) chats.push({ ...s, messages: null, synced: true });
     }
     chats.sort((a, b) => b.id - a.id);
     cache(); list();
   });
+}
+// pick up messages added on another device
+function refresh(chat) {
+  if (!chat?.messages || !chat.synced || chat.dirty) return;
+  later(async () => {
+    const messages = await api('GET', chat.id);
+    const text = all => JSON.stringify(all.map(m => [m.role, m.content]));
+    if (chat.dirty || controller || !messages.length || text(messages) === text(chat.messages)) return;
+    chat.messages = messages;
+    cache();
+    if (current === chat) { current = null; show(chat); }
+  });
+}
+// the same passcode on every device gives the same key
+async function setPasscode() {
+  if (controller) return alert('Wait for the answer to finish first.');
+  const code = prompt('Enter your sync passcode (12 characters or more). Use the same one on every device.')?.trim();
+  if (!code) return;
+  if (code.length < 12) return alert('Use at least 12 characters.');
+  try {
+    const bytes = new TextEncoder();
+    const base = await crypto.subtle.importKey('raw', bytes.encode(code), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes.encode('nemotron-desk'), iterations: 300000 }, base, 256);
+    const key = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
+    if (key === owner) return alert('This device already uses that passcode.');
+    await queue;
+    for (const c of chats) c.messages ||= await api('GET', c.id); // load everything before switching
+    localStorage.setItem('nemotron-owner', owner = key);
+    for (const c of chats) { c.synced = false; c.dirty = true; }
+    cache(); sync();
+    alert('Sync is on for this device.');
+  } catch (err) {
+    alert('Couldn’t turn on sync: ' + err.message);
+  }
 }
 function make(tag, cls, text = '') {
   const el = document.createElement(tag);
@@ -144,6 +181,7 @@ function show(chat) {
   scroller.scrollTop = scroller.scrollHeight;
   list();
   if (chat && !chat.messages) open(chat);
+  else refresh(chat);
 }
 async function open(chat) {
   note(column, 'Loading chat…');
@@ -295,3 +333,7 @@ visualViewport?.addEventListener('resize', fit);
 body.classList.toggle('drawer', !narrow.matches);
 show(null);
 sync();
+$('sync').onclick = setPasscode;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !controller) { sync(); refresh(current); }
+});
