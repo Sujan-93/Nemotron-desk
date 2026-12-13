@@ -8,7 +8,7 @@ const VISION = 'nvidia/nemotron-nano-12b-v2-vl';
 
 const systemFor = (now, searched) => `You are Nemotron 3 Ultra, a language model developed by NVIDIA.
 Today is ${now} (the user's local date and time). Your training data ends before today, so you may not know about recent events, releases, prices or office-holders. Never say you cannot know the date; use the date above.
-${searched ? 'Web search results for this question arrive in <web_results>. Prefer them over your memory for anything recent, say which source a claim comes from, and say so when the results disagree or do not answer the question. If the block says the search failed, tell the user that live search was unavailable and that your answer may be out of date.' : 'No live web search was used for this answer. For anything that may have changed recently, say that your information may be out of date.'}
+${searched ? 'Web search results for this question arrive in <web_results>. Prefer them over your memory for anything recent, say which source a claim comes from, and say so when the results disagree or do not answer the question. If the block says the search failed, tell the user that live search was unavailable and that your answer may be out of date.' : 'No live web search was used for this answer. For releases, streaming availability, prices, announcements, office-holders or anything else that may have changed, say first that you could not check it live. Never state that something has or has not been announced or happened; give only older background and label it as possibly out of date.'}
 Be accurate before being brief. Say plainly when you are unsure or when something is not in the material you were given.
 Format to fit the question: a simple question gets a short plain answer. For longer answers, lead with the answer, then short paragraphs, with headings, lists or tables only where they help.
 The user's files arrive inside <file name="..."> blocks. Photos and scanned pages arrive as <photo_descriptions>, written by a vision model because you cannot see images yourself; treat them as what the pictures show, and say so if a detail is unclear or missing.
@@ -100,6 +100,11 @@ export default async (request) => {
 
 // Ask Nemotron whether the question needs fresh information; returns a short query or null
 async function planSearch(client, now, messages) {
+  // Obvious time-sensitive questions always search, without relying on the model's judgement
+  const ask = String(messages.findLast(m => m.role === 'user')?.content || '').trim();
+  if (ask.length < 300 && !/```|<file |<photo_descriptions>/.test(ask) &&
+      /\b(releas\w*|ott|hotstar|netflix|prime video|premier\w*|launch\w*|announc\w*|latest|today|tonight|news|price|score|election|2026|2027)\b/i.test(ask))
+    return ask.slice(0, 200);
   try {
     const recent = messages.slice(-3).map(m => `${m.role}: ${String(m.content).slice(0, 400)}`).join('\n');
     const res = await client.chat.completions.create({
@@ -111,7 +116,7 @@ async function planSearch(client, now, messages) {
     });
     const q = JSON.parse(res.choices[0].message.content.match(/\{[\s\S]*\}/)[0]).search;
     return typeof q === 'string' && q.trim() ? q.trim().slice(0, 200) : null;
-  } catch { return null; }
+  } catch (err) { console.error('Search planner error:', err); return null; }
 }
 
 async function webSearch(query) {
