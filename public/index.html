@@ -8,7 +8,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css?v=5">
 <style>
-#sync{border:1px solid #333;border-radius:10px;padding:9px;text-align:left}
 #chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
 #chips:not(:empty){margin-bottom:8px}
 .chip{display:flex;align-items:center;gap:6px;max-width:100%;border:1px solid #333;border-radius:10px;padding:4px 8px;font-size:.8rem}
@@ -17,8 +16,39 @@
 #plus{width:38px;height:38px;border-radius:50%;border:1px solid #333;font-size:1.3rem;flex:none}
 .user img{display:block;max-width:min(240px,100%);border-radius:10px;margin-bottom:6px}
 .user .file{display:block;font-size:.8rem;color:#999}
-#think{margin-right:auto;margin-left:8px;border:1px solid #333;border-radius:99px;padding:6px 12px;font-size:.85rem;color:#999}
-#think[aria-pressed=true]{background:#fff;color:#000;font-weight:700}
+#think,#web{margin-left:6px;border:1px solid #333;border-radius:99px;padding:6px 12px;font-size:.85rem;color:#999}
+#think{margin-right:auto}
+#think[aria-pressed=true],#web[aria-pressed=true]{background:#fff;color:#000;font-weight:700}
+.docCard{border:1px solid #333;border-radius:14px;background:#0f0f0f;font-family:'Schibsted Grotesk',system-ui,sans-serif;overflow:hidden}
+.docHead{display:flex;align-items:center;gap:8px;padding:12px 14px}
+.docInfo{flex:1;min-width:0;display:flex;flex-direction:column}
+.docInfo strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.95rem}
+.docInfo span{color:#999;font-size:.8rem}
+.docHead button{border:1px solid #333;border-radius:8px;padding:6px 12px;font-size:.85rem}
+.docHead button.primary{background:#fff;color:#000;font-weight:700;border-color:#fff}
+.docHead button:disabled{opacity:.6}
+.docPreview{background:#1b1b1b;border-top:1px solid #262626;padding:12px;max-height:540px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:12px}
+.docPreview.note{color:#999;font-size:.9rem;align-items:flex-start}
+.sheet{background:#fff;color:#111;box-shadow:0 2px 14px #000c;width:100%;max-width:640px;flex:none}
+canvas.sheet{width:auto}
+.paper{padding:9% 9% 10%;font:12.5px/1.6 Calibri,'Segoe UI',system-ui,sans-serif;min-height:260px}
+.paper>*+*{margin-top:.7em}.paper h1{font-size:2em;line-height:1.2}.paper h2{font-size:1.5em;color:#1f4e79;margin-top:1.1em}.paper h3{font-size:1.2em;color:#1f4e79}
+.paper table{border-collapse:collapse;width:100%}.paper td,.paper th{border:1px solid #999;padding:4px 8px;text-align:left}.paper th{background:#f0f0f0}
+.paper ul,.paper ol{padding-left:1.5em}.paper pre{white-space:pre-wrap;font:11px/1.5 Consolas,monospace;overflow-x:auto}.paper code{font-family:Consolas,monospace;background:#eee;padding:0 3px}
+.paper blockquote{border-left:3px solid #999;padding-left:12px;color:#555;font-style:italic}.paper a{color:#0000ee}
+.slide{container-type:inline-size;aspect-ratio:16/9;overflow:hidden}
+.slideIn{height:100%;padding:5cqw 6cqw;overflow:hidden}
+.slideIn h4{font:700 3.6cqw/1.2 Calibri,system-ui,sans-serif;padding-bottom:1.2cqw;border-bottom:.25cqw solid #000;margin-bottom:2cqw}
+.slideIn ul{list-style:none;font:2.5cqw/1.35 Calibri,system-ui,sans-serif}.slideIn li{margin-bottom:1cqw;padding-left:2.4cqw;position:relative}
+.slideIn li.l0::before,.slideIn li.l1::before,.slideIn li.l2::before{content:'•';position:absolute;left:0}.slideIn li.l1{margin-left:2.6cqw}.slideIn li.l2{margin-left:5.2cqw}
+.slide .gridWrap{max-height:none;font-size:1.8cqw}.slide .grid{font-size:1.8cqw}
+.slide.cover{background:#000;color:#fff}.slide.cover .slideIn{display:flex;flex-direction:column;justify-content:center}
+.slide.cover h4{font-size:6cqw;border:0}.slide.cover p{font:2.4cqw/1.4 Calibri,system-ui,sans-serif;color:#bbb}
+.gridWrap{overflow:auto;max-height:380px;background:#fff}.gridHolder{overflow:hidden}
+.grid{border-collapse:collapse;font:12px system-ui,sans-serif;color:#111}.grid th{background:#f1f3f4;color:#555;font-weight:400;border:1px solid #d0d0d0;padding:2px 8px;text-align:center}
+.grid td{border:1px solid #e0e0e0;padding:3px 8px;white-space:nowrap}
+.tabs{display:flex;gap:4px;width:100%;max-width:640px;overflow-x:auto}.tabs button{border:1px solid #333;border-radius:8px;padding:4px 12px;font-size:.8rem;color:#999;white-space:nowrap}.tabs button.on{background:#fff;color:#000}
+.htmlFrame{height:420px;border:0}.more{color:#999;font-size:.85rem}
 </style>
 </head>
 <body class="home">
@@ -26,7 +56,6 @@
   <strong>Nemotron Desk</strong>
   <button id="new" type="button">+ New chat</button>
   <nav id="list" aria-label="Saved chats"></nav>
-  <button id="sync" type="button">⟳ Sync devices</button>
 </aside>
 <div id="shade"></div>
 <div id="stage">
@@ -43,6 +72,7 @@
       <textarea id="input" rows="1" aria-label="Your message" placeholder="Ask anything"></textarea>
       <div class="bar">
         <button id="plus" type="button" aria-label="Add photos or files">+</button>
+        <button id="web" type="button" aria-pressed="true" title="Search the web for recent information">Web</button>
         <button id="think" type="button" aria-pressed="false" title="Slower, but better on hard questions">Deep thinking</button>
         <button id="send" aria-label="Send">↑</button>
       </div>
@@ -51,7 +81,8 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.18/dist/purify.min.js"></script>
-<script src="attach.js?v=5"></script>
-<script src="app.js?v=11"></script>
+<script src="attach.js?v=3"></script>
+<script src="docs.js?v=2"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

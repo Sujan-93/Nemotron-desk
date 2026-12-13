@@ -5,97 +5,9 @@ const narrow = matchMedia('(max-width: 800px)');
 let chats = [], current = null, controller = null;
 try { chats = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
 
-// A random private key tells the database which chats belong to this browser
-let owner = '';
-try {
-  owner = localStorage.getItem('nemotron-owner') || '';
-  if (!owner) localStorage.setItem('nemotron-owner', owner = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join(''));
-} catch {}
-
-async function api(method, id, body) {
-  const res = await fetch('/.netlify/functions/chats' + (id ? `?id=${id}` : ''), {
-    method, headers: { 'X-Owner-Key': owner, 'Content-Type': 'application/json' },
-    body: body && JSON.stringify(body, (k, v) => k === 'images' ? undefined : v)
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-let queue = Promise.resolve(); // database writes run one at a time, in order
-const later = task => queue = queue.then(task).catch(err => console.warn('Database:', err.message));
-
-function cache() {
-  const write = trim => localStorage.setItem(KEY, JSON.stringify(chats, function (k, v) {
-    if (k === 'images') return undefined;
-    // when the browser is full, chats already in the database keep only their title
-    if (trim && k === 'messages' && this.synced && !this.dirty && this !== current) return null;
-    return v;
-  }));
-  try { write(false); }
-  catch {
-    try { write(true); }
-    catch { note(column, 'This browser couldn’t save the chat. Delete old chats to free space.'); }
-  }
-}
-function save(chat) {
-  if (chat) { chat.dirty = true; chat.rev = (chat.rev || 0) + 1; upload(chat); }
-  cache();
-}
-function upload(chat) {
-  later(async () => {
-    if (!owner || !chats.includes(chat) || !chat.messages) return;
-    const rev = chat.rev;
-    await api('PUT', chat.id, { title: chat.title, messages: chat.messages });
-    chat.synced = true;
-    if (chat.rev === rev) chat.dirty = false;
-    cache();
-  });
-}
-function sync() {
-  if (!owner) return;
-  chats.filter(c => c.messages && (c.dirty || !c.synced)).forEach(upload); // includes your old chats
-  later(async () => {
-    const saved = await api('GET'), ids = new Set(saved.map(s => s.id));
-    // drop chats that were deleted on another device
-    if (saved.length < 200) chats = chats.filter(c => c === current || c.dirty || !c.synced || ids.has(c.id));
-    for (const s of saved) {
-      if (!chats.some(c => c.id === s.id)) chats.push({ ...s, messages: null, synced: true });
-    }
-    chats.sort((a, b) => b.id - a.id);
-    cache(); list();
-  });
-}
-// pick up messages added on another device
-function refresh(chat) {
-  if (!chat?.messages || !chat.synced || chat.dirty) return;
-  later(async () => {
-    const messages = await api('GET', chat.id);
-    const text = all => JSON.stringify(all.map(m => [m.role, m.content]));
-    if (chat.dirty || controller || !messages.length || text(messages) === text(chat.messages)) return;
-    chat.messages = messages;
-    cache();
-    if (current === chat) { current = null; show(chat); }
-  });
-}
-// the same passcode on every device gives the same key
-async function setPasscode() {
-  if (controller) return alert('Wait for the answer to finish first.');
-  const code = prompt('Enter your sync passcode. Use the same one on every device.')?.trim();
-  if (!code) return;
-  try {
-    const bytes = new TextEncoder();
-    const base = await crypto.subtle.importKey('raw', bytes.encode(code), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes.encode('nemotron-desk'), iterations: 300000 }, base, 256);
-    const key = Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
-    if (key === owner) return alert('This device already uses that passcode.');
-    await queue;
-    for (const c of chats) c.messages ||= await api('GET', c.id); // load everything before switching
-    localStorage.setItem('nemotron-owner', owner = key);
-    for (const c of chats) { c.synced = false; c.dirty = true; }
-    cache(); sync();
-    alert('Sync is on for this device.');
-  } catch (err) {
-    alert('Couldn’t turn on sync: ' + err.message);
-  }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(chats, (k, v) => k === 'images' ? undefined : v)); }
+  catch { note(column, 'This browser couldn’t save the chat. Delete old chats to free space.'); }
 }
 function make(tag, cls, text = '') {
   const el = document.createElement(tag);
@@ -117,7 +29,8 @@ function copyButton(label, text) {
 }
 function render(el, md, done) {
   const stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-  el.innerHTML = DOMPurify.sanitize(marked.parse(md, { breaks: true, gfm: true }));
+  const { shown, docs } = Docs.extract(md);
+  el.innerHTML = DOMPurify.sanitize(marked.parse(shown, { breaks: true, gfm: true }));
   el.querySelectorAll('pre').forEach(pre => {
     const box = make('div', 'code');
     pre.replaceWith(box);
@@ -126,7 +39,11 @@ function render(el, md, done) {
   el.querySelectorAll('table').forEach(t => {
     const box = make('div', 'table'); t.replaceWith(box); box.append(t);
   });
-  if (done) el.append(copyButton('Copy answer', md));
+  el.querySelectorAll('p').forEach(p => {
+    const m = p.textContent.trim().match(/^\[\[DOC(\d+)\]\]$/);
+    if (m && docs[m[1]]) p.replaceWith(Docs.card(docs[m[1]]));
+  });
+  if (done) el.append(copyButton('Copy answer', shown.replace(/\[\[DOC\d+\]\]/g, '').trim() || md));
   if (stick) scroller.scrollTop = scroller.scrollHeight;
 }
 function bubble(m) {
@@ -148,14 +65,8 @@ function list() {
     del.onclick = () => {
       if (!confirm('Delete this chat?')) return;
       chats = chats.filter(c => c !== chat);
-      cache();
+      save();
       current === chat ? show(null) : list();
-      later(() => api('DELETE', chat.id).catch(err => {
-        if (!chat.synced) return;
-        chats.push(chat); chats.sort((a, b) => b.id - a.id); cache(); list();
-        alert('Couldn’t delete the chat from the database. Try again.');
-        throw err;
-      }));
     };
     row.append(open, del);
     const label = new Date(chat.id).toDateString() === new Date().toDateString() ? 'Today' : 'Earlier';
@@ -179,18 +90,6 @@ function show(chat) {
   }
   scroller.scrollTop = scroller.scrollHeight;
   list();
-  if (chat && !chat.messages) open(chat);
-  else refresh(chat);
-}
-async function open(chat) {
-  note(column, 'Loading chat…');
-  try {
-    chat.messages = await api('GET', chat.id);
-    cache();
-    if (current === chat) { current = null; show(chat); }
-  } catch {
-    if (current === chat) column.replaceChildren(make('p', 'note', 'Couldn’t load this chat. Check your connection and reload.'));
-  }
 }
 function greeting() {
   const h = new Date().getHours();
@@ -225,7 +124,7 @@ async function ask(text, items = []) {
     files: items.filter(i => i.text).map(({ name, text }) => ({ name, text })),
     images: items.filter(i => i.image).map(i => i.image) };
   chat.messages.push(question);
-  save(chat); list();
+  save(); list();
   const bot = make('div', 'bot thinking', 'Thinking');
   column.append(bubble(question), bot);
   scroller.scrollTop = scroller.scrollHeight;
@@ -237,14 +136,14 @@ async function ask(text, items = []) {
     if (!answer || !chats.includes(chat)) return;
     reply.content = answer;
     if (!chat.messages.includes(reply)) chat.messages.splice(chat.messages.indexOf(question) + 1, 0, reply);
-    save(chat);
+    save();
   };
   addEventListener('pagehide', keep, { once: true });
   try {
     const res = await fetch('/.netlify/functions/chat', {
       method: 'POST', signal: request.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ think: $('think').getAttribute('aria-pressed') === 'true', messages: payload(chat.messages.slice(-19)) })
+      body: JSON.stringify({ think: $('think').getAttribute('aria-pressed') === 'true', web: $('web').getAttribute('aria-pressed') === 'true', now: new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long' }), messages: payload(chat.messages.slice(-19)) })
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
     const reader = res.body.getReader(), decoder = new TextDecoder();
@@ -260,7 +159,7 @@ async function ask(text, items = []) {
         if (!part.startsWith('data: ') || data === '[DONE]') continue;
         const v = JSON.parse(data);
         if (typeof v !== 'string') {
-          if (v.notes) { question.notes = v.notes; save(chat); }
+          if (v.notes) { question.notes = v.notes; save(); }
           if (v.status && bot.classList.contains('thinking')) bot.textContent = v.status;
           if (v.error) problem = v.error;
           continue;
@@ -284,10 +183,8 @@ async function ask(text, items = []) {
     if (!chat.messages.length) {
       chats = chats.filter(c => c !== chat);
       if (current === chat) current = null;
-      later(() => api('DELETE', chat.id));
-      cache();
-    } else save(chat);
-    list();
+    }
+    save(); list();
     if ((current === chat || !current) && body.contains(bot) && !input.value) { input.value = text; resize(); Attach.set(items); }
   }
   if (answer) render(bot, answer, true); else bot.textContent = '';
@@ -297,7 +194,6 @@ async function ask(text, items = []) {
 $('form').onsubmit = e => {
   e.preventDefault();
   if (controller) return controller.abort();
-  if (current && !current.messages) return; // still loading from the database
   const text = input.value.trim();
   const items = Attach.items;
   if (Attach.busy || (!text && !items.length)) return;
@@ -316,7 +212,7 @@ const track = () => $('down').hidden = body.classList.contains('home') || scroll
 scroller.onscroll = track;
 new ResizeObserver(track).observe(column);
 $('down').onclick = () => scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-$('think').onclick = () => $('think').setAttribute('aria-pressed', $('think').getAttribute('aria-pressed') !== 'true');
+for (const id of ['think', 'web']) $(id).onclick = () => $(id).setAttribute('aria-pressed', $(id).getAttribute('aria-pressed') !== 'true');
 $('menu').onclick = () => body.classList.toggle('drawer');
 $('shade').onclick = () => body.classList.remove('drawer');
 narrow.onchange = () => body.classList.toggle('drawer', !narrow.matches);
@@ -331,8 +227,3 @@ visualViewport?.addEventListener('resize', fit);
 
 body.classList.toggle('drawer', !narrow.matches);
 show(null);
-sync();
-$('sync').onclick = setPasscode;
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !controller) { sync(); refresh(current); }
-});
