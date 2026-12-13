@@ -16,8 +16,8 @@ export default async (request) => {
     const { pool } = getDatabase();
 
     if (request.method === 'GET' && param === null) {
-      const { rows } = await pool.query('SELECT id, title FROM chats WHERE owner = $1 ORDER BY id DESC LIMIT 200', [owner]);
-      return reply(rows.map(r => ({ id: Number(r.id), title: r.title })));
+      const { rows } = await pool.query('SELECT id, title, pinned FROM chats WHERE owner = $1 ORDER BY pinned DESC, id DESC LIMIT 200', [owner]);
+      return reply(rows.map(r => ({ id: Number(r.id), title: r.title, pinned: r.pinned })));
     }
     if (param === null) return reply({ error: 'Chat id required' }, 400);
 
@@ -28,6 +28,11 @@ export default async (request) => {
     }
     if (request.method === 'DELETE') {
       await pool.query('DELETE FROM chats WHERE owner = $1 AND id = $2', [owner, id]);
+      return reply({ ok: true });
+    }
+    if (request.method === 'PATCH') {
+      const { pinned } = await request.json();
+      await pool.query('UPDATE chats SET pinned = $3 WHERE owner = $1 AND id = $2', [owner, id, pinned === true]);
       return reply({ ok: true });
     }
     if (request.method !== 'PUT') return reply({ error: 'Method Not Allowed' }, 405);

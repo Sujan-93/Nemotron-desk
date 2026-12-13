@@ -137,17 +137,13 @@ const Docs = (() => {
   }
 
   // ---------- Excel ----------
-  function sheetsOf(md) {
+  async function toXlsx(md) {
+    await script(CDN + 'xlsx@0.18.5/dist/xlsx.full.min.js');
     const sheets = []; let heading = 'Sheet';
     for (const t of lex(md)) {
       if (t.type === 'heading') heading = plain(t.tokens);
       else if (t.type === 'table') sheets.push({ name: heading, rows: [t.header, ...t.rows].map(r => r.map(c => plain(c.tokens))) });
     }
-    return sheets;
-  }
-  async function toXlsx(md) {
-    await script(CDN + 'xlsx@0.18.5/dist/xlsx.full.min.js');
-    const sheets = sheetsOf(md);
     if (!sheets.length) throw new Error('This document has no table, so there is nothing to put in a spreadsheet.');
     const wb = XLSX.utils.book_new(), used = new Set();
     for (const s of sheets) {
@@ -167,8 +163,10 @@ const Docs = (() => {
     return new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: MIME.xlsx });
   }
 
-  // Splits Markdown into slides: # = title slide, ## = new slide
-  function slidesOf(md) {
+  // ---------- PowerPoint ----------
+  async function toPptx(md, name) {
+    await script(CDN + 'pptxgenjs@4.0.1/dist/pptxgen.bundle.js');
+    const P = new PptxGenJS(); P.layout = 'LAYOUT_WIDE'; P.title = name;
     const slides = []; let cur = null, titled = false;
     for (const t of lex(md)) {
       if (t.type === 'heading' && (t.depth === 1 && !titled)) { titled = true; slides.push(cur = { title: plain(t.tokens), cover: true, items: [] }); }
@@ -184,14 +182,6 @@ const Docs = (() => {
         else if (t.type === 'code') cur.items.push({ text: t.text, code: true });
       }
     }
-    return slides;
-  }
-
-  // ---------- PowerPoint ----------
-  async function toPptx(md, name) {
-    await script(CDN + 'pptxgenjs@4.0.1/dist/pptxgen.bundle.js');
-    const P = new PptxGenJS(); P.layout = 'LAYOUT_WIDE'; P.title = name;
-    const slides = slidesOf(md);
     const font = 'Calibri', dark = '111111';
     for (const s of slides) {
       if (s.cover) {
@@ -241,70 +231,6 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6p
 pre{background:#f5f5f5;padding:14px;overflow-x:auto;border-radius:8px}code{font-family:Consolas,monospace;font-size:.9em}blockquote{border-left:3px solid #111;margin-left:0;padding-left:14px;color:#444}</style></head>
 <body>${DOMPurify.sanitize(marked.parse(md, { gfm: true }))}</body></html>`;
 
-
-  // ---------- Previews ----------
-  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text || '' });
-  const colName = i => { let n = '', k = i + 1; while (k) { n = String.fromCharCode(65 + (k - 1) % 26) + n; k = Math.floor((k - 1) / 26); } return n; };
-  const safe = md => DOMPurify.sanitize(marked.parse(md, { gfm: true }));
-
-  function gridOf(rows) {
-    const wrap = el('div', 'gridWrap'), t = el('table', 'grid'), head = el('tr');
-    head.append(el('th'));
-    (rows[0] || []).forEach((_, c) => head.append(el('th', '', colName(c))));
-    t.append(head);
-    rows.forEach((r, i) => { const tr = el('tr'); tr.append(el('th', '', String(i + 1))); r.forEach(v => tr.append(el('td', '', v))); t.append(tr); });
-    wrap.append(t); return wrap;
-  }
-
-  async function showPreview(doc, box) {
-    const f = doc.format, md = doc.body;
-    box.className = 'docPreview'; box.replaceChildren();
-    if (f === 'pdf') {
-      doc.blob ||= await build(f, doc.name, md);
-      await script(CDN + 'pdfjs-dist@3.11.174/build/pdf.min.js');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = CDN + 'pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-      const pdf = await pdfjsLib.getDocument({ data: await doc.blob.arrayBuffer(), isEvalSupported: false }).promise;
-      const width = Math.min(640, box.clientWidth - 24), dpr = Math.min(2, devicePixelRatio || 1);
-      for (let n = 1; n <= Math.min(pdf.numPages, 12); n++) {
-        const page = await pdf.getPage(n), base = page.getViewport({ scale: 1 }), k = width / base.width;
-        const vp = page.getViewport({ scale: k * dpr }), c = el('canvas', 'sheet');
-        c.width = vp.width; c.height = vp.height; c.style.width = width + 'px'; c.style.height = vp.height / dpr + 'px';
-        box.append(c);
-        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-      }
-      if (pdf.numPages > 12) box.append(el('p', 'more', `Showing 12 of ${pdf.numPages} pages. Download to see all.`));
-    } else if (f === 'docx') {
-      const p = el('div', 'sheet paper'); p.innerHTML = safe(md); box.append(p);
-    } else if (f === 'pptx') {
-      for (const s of slidesOf(md)) {
-        const slide = el('div', 'sheet slide' + (s.cover ? ' cover' : '')), inner = el('div', 'slideIn');
-        inner.append(el('h4', '', s.title));
-        if (s.cover) { if (s.items[0]) inner.append(el('p', '', s.items.map(i => i.text).join(' · '))); }
-        else {
-          if (s.items.length) {
-            const ul = el('ul');
-            s.items.slice(0, 7).forEach(i => { const li = el('li', i.bullet ? 'l' + (i.lvl || 0) : 'plain', i.text); if (i.bold) li.style.fontWeight = 700; ul.append(li); });
-            inner.append(ul);
-          }
-          if (s.table) inner.append(gridOf(s.table.map(r => r.map(c => c.text))));
-        }
-        slide.append(inner); box.append(slide);
-      }
-    } else if (f === 'xlsx' || f === 'csv') {
-      const sheets = f === 'xlsx' ? sheetsOf(md) : [{ name: 'Data', rows: lex(md).filter(t => t.type === 'table').flatMap(t => [t.header, ...t.rows].map(r => r.map(c => plain(c.tokens)))) }];
-      if (!sheets.length || !sheets[0].rows.length) throw new Error('No table found, so there is nothing to show.');
-      const tabs = el('div', 'tabs'), holder = el('div', 'sheet gridHolder');
-      const open = n => { holder.replaceChildren(gridOf(sheets[n].rows)); [...tabs.children].forEach((b, i) => b.classList.toggle('on', i === n)); };
-      sheets.forEach((s, n) => { const b = el('button', '', s.name.slice(0, 24)); b.type = 'button'; b.onclick = () => open(n); tabs.append(b); });
-      if (sheets.length > 1) box.append(tabs);
-      box.append(holder); open(0);
-    } else if (f === 'html') {
-      const frame = el('iframe', 'sheet htmlFrame'); frame.setAttribute('sandbox', ''); frame.srcdoc = toHtml(md, doc.name); box.append(frame);
-    } else {
-      const p = el('div', 'sheet paper'); p.append(el('pre', '', f === 'txt' ? toText(md) : md)); box.append(p);
-    }
-  }
-
   async function build(format, name, md) {
     if (format === 'pdf') return toPdf(md, name);
     if (format === 'docx') return toDocx(md, name);
@@ -340,18 +266,14 @@ pre{background:#f5f5f5;padding:14px;overflow-x:auto;border-radius:8px}code{font-
     const get = document.createElement('button'); get.type = 'button'; get.className = 'primary'; get.textContent = 'Download';
     head.append(info, view, get);
     const preview = document.createElement('div'); preview.className = 'docPreview'; preview.hidden = true;
-    view.onclick = async () => {
+    view.onclick = () => {
+      if (!preview.innerHTML) preview.innerHTML = DOMPurify.sanitize(marked.parse(doc.body, { gfm: true }));
       preview.hidden = !preview.hidden; view.textContent = preview.hidden ? 'Preview' : 'Hide';
-      if (preview.hidden || preview.dataset.ready) return;
-      preview.textContent = 'Preparing preview…'; preview.className = 'docPreview note';
-      try { await showPreview(doc, preview); preview.dataset.ready = '1'; }
-      catch (e) { preview.textContent = e.message || 'Couldn’t make a preview.'; }
-      preview.classList.remove('note');
     };
     get.onclick = async () => {
       get.disabled = true; get.textContent = 'Making…';
       try {
-        const blob = doc.blob ||= await build(doc.format, doc.name, doc.body);
+        const blob = await build(doc.format, doc.name, doc.body);
         const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${doc.name}.${doc.format}` });
         document.body.append(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
