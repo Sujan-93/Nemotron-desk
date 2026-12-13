@@ -59,7 +59,10 @@ export default async (request) => {
         // Live web search for questions about recent or changing facts
         let results = null, searched = false;
         if (canSearch) {
-          const query = await planSearch(client, now, prepared);
+          // With Web on, every real question is searched; greetings, code and files are left to the planner
+          const ask = String(prepared.findLast(m => m.role === 'user')?.content || '').trim();
+          const plain = !/```|<file |<photo_descriptions>/.test(ask) && !/^(hi|hello|hey|thanks|thank you|ok|okay|yes|no|bye)\b.{0,10}$/i.test(ask);
+          const query = await planSearch(client, now, prepared) || (plain ? ask.slice(0, 200) : null);
           if (query) {
             searched = true;
             send(JSON.stringify({ status: 'Searching the web…' }));
